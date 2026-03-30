@@ -1,0 +1,52 @@
+name: Deploy to S3 and CloudFront
+
+on:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  id-token: write # If using OIDC, otherwise normal keys are fine
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build Next.js Static Export
+        run: npm run build
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1 # Change this if your S3 bucket was created in a different region
+
+      - name: Sync payload to S3 Bucket
+        run: |
+          aws s3 sync ./out s3://agency-606 --delete --cache-control max-age=31536000,public
+
+      - name: Overwrite HTML cache headers
+        run: |
+          aws s3 cp s3://agency-606 s3://agency-606 --recursive --exclude "*" --include "*.html" --metadata-directive REPLACE --cache-control max-age=0,no-cache,no-store,must-revalidate --content-type text/html
+
+      - name: Invalidate CloudFront Edge Cache
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id E3PZE69EVGX6O \
+            --paths "/*"
